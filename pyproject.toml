@@ -1,0 +1,5 @@
+# Written by openarm_vr_teleop/scripts/setup_native.sh — declares the PEP 517
+# build deps the accompanying setup.py needs so uv can build in isolation.
+[build-system]
+requires = ["setuptools>=61", "wheel", "pybind11>=2.10", "cmake>=3.18"]
+build-backend = "setuptools.build_meta"

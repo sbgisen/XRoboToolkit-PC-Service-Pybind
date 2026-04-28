@@ -1,0 +1,3 @@
+[submodule "XRoboToolkit-PC-Service"]
+	path = XRoboToolkit-PC-Service
+	url = https://github.com/XR-Robotics/XRoboToolkit-PC-Service.git
