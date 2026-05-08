@@ -12,43 +12,64 @@ include(GNUInstallDirs) # Add this line
 find_package(pybind11 REQUIRED)
 
 # Python Bindings for py_bindings.cpp
-pybind11_add_module(xrobotoolkit_sdk MODULE bindings/py_bindings.cpp)
+pybind11_add_module(
+  xrobotoolkit_sdk
+  MODULE
+  bindings/py_bindings.cpp
+)
 
 # Link xrobotoolkit_sdk module against pybind11
 target_link_libraries(xrobotoolkit_sdk PRIVATE pybind11::module)
 
+# Bundle libPXREARobotSDK.so alongside the extension so it is found at runtime
+# without requiring LD_LIBRARY_PATH to be set.
+if(UNIX)
+  set_target_properties(xrobotoolkit_sdk PROPERTIES INSTALL_RPATH "$ORIGIN" BUILD_RPATH "$ORIGIN")
+endif()
+
 # Add include directories and link libraries for PXREARobotSDK to xrobotoolkit_sdk target
 if(WIN32)
-  target_include_directories(xrobotoolkit_sdk PUBLIC
-      ${PROJECT_SOURCE_DIR}/include
+  target_include_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/include)
+  target_link_directories(
+    xrobotoolkit_sdk
+    PUBLIC
+    ${PROJECT_SOURCE_DIR}/lib
   )
-  target_link_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/lib)
-  target_link_libraries(xrobotoolkit_sdk PUBLIC
-      PXREARobotSDK.dll # Assuming this is how PXREARobotSDK is linked, mirroring ConsoleDemo
+  target_link_libraries(
+    xrobotoolkit_sdk PUBLIC PXREARobotSDK.dll # Assuming this is how PXREARobotSDK is linked, mirroring ConsoleDemo
   )
 endif()
 
 if(UNIX)
   # ISA_NAME is set by cmake_host_system_information above
-  if(ISA_NAME STREQUAL "aarch64")
-    target_include_directories(xrobotoolkit_sdk PUBLIC
-        ${PROJECT_SOURCE_DIR}/include/aarch64
-    )
-    target_link_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/lib/aarch64)
-  else()
-    target_include_directories(xrobotoolkit_sdk PUBLIC
-        ${PROJECT_SOURCE_DIR}/include
-    )
-    target_link_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/lib)
-  endif()
-  target_link_libraries(xrobotoolkit_sdk PUBLIC
-      PXREARobotSDK
+  if(
+    ISA_NAME
+    STREQUAL
+    "aarch64"
   )
+    target_include_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/include/aarch64)
+    target_link_directories(
+      xrobotoolkit_sdk
+      PUBLIC
+      ${PROJECT_SOURCE_DIR}/lib/aarch64
+    )
+  else()
+    target_include_directories(xrobotoolkit_sdk PUBLIC ${PROJECT_SOURCE_DIR}/include)
+    target_link_directories(
+      xrobotoolkit_sdk
+      PUBLIC
+      ${PROJECT_SOURCE_DIR}/lib
+    )
+  endif()
+  target_link_libraries(xrobotoolkit_sdk PUBLIC PXREARobotSDK)
 endif()
 
 # Install the Python module
-install(TARGETS xrobotoolkit_sdk
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} # Installs to <prefix>/lib
-                                                # You might want a Python-specific path like:
-                                                # DESTINATION lib/python${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}/site-packages
+install(
+  TARGETS xrobotoolkit_sdk
+  LIBRARY
+    DESTINATION
+      ${CMAKE_INSTALL_LIBDIR} # Installs to <prefix>/lib
+                              # You might want a Python-specific path like:
+                              # DESTINATION lib/python${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}/site-packages
 )

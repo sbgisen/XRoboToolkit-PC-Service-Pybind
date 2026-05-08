@@ -1,30 +1,78 @@
+# ruff: noqa
+from distutils.version import LooseVersion
 import os
 import platform
 import re
-import shutil  # Added for shutil.rmtree
+import shutil
 import subprocess
 import sys
-from distutils.version import LooseVersion
+import tempfile
 
-from setuptools import Command, Extension, find_packages, setup  # Added Command
+from setuptools import Command
+from setuptools import Extension
+from setuptools import find_packages
+from setuptools import setup
 from setuptools.command.build_ext import build_ext
 
 
 class CMakeExtension(Extension):
+
     def __init__(self, name, sourcedir=""):
         Extension.__init__(self, name, sources=[])
         self.sourcedir = os.path.abspath(sourcedir)
 
 
+def _bootstrap_sdk_lib(source_dir: str) -> None:
+    """Clone and build libPXREARobotSDK.so into lib/ if not already present.
+
+    Mirrors the logic in setup_ubuntu.sh / setup_orin.sh so that uv sync
+    can build this package without a separate manual setup step.
+    Requires git, cmake, and a C++ compiler on PATH.
+    """
+    is_aarch64 = platform.machine() == "aarch64"
+    lib_subdir = "lib/aarch64" if is_aarch64 else "lib"
+    so_path = os.path.join(source_dir, lib_subdir, "libPXREARobotSDK.so")
+    if os.path.exists(so_path):
+        return
+
+    inc_subdir = "include/aarch64" if is_aarch64 else "include"
+    branch_args = ["-b", "orin"] if is_aarch64 else []
+    pcs_url = "https://github.com/XR-Robotics/XRoboToolkit-PC-Service.git"
+
+    print(f"[xrobotoolkit_sdk] libPXREARobotSDK.so not found — bootstrapping from source...")
+    with tempfile.TemporaryDirectory() as tmp:
+        clone_dest = os.path.join(tmp, "XRoboToolkit-PC-Service")
+        subprocess.check_call(["git", "clone", "--depth=1"] + branch_args + [pcs_url, clone_dest])
+        sdk_dir = os.path.join(clone_dest, "RoboticsService", "PXREARobotSDK")
+        subprocess.check_call(["bash", "build.sh"], cwd=sdk_dir)
+
+        lib_dest = os.path.join(source_dir, lib_subdir)
+        inc_dest = os.path.join(source_dir, inc_subdir)
+        nlohmann_dest = os.path.join(inc_dest, "nlohmann")
+        os.makedirs(lib_dest, exist_ok=True)
+        os.makedirs(nlohmann_dest, exist_ok=True)
+
+        shutil.copy(os.path.join(sdk_dir, "build", "libPXREARobotSDK.so"), so_path)
+        shutil.copy(
+            os.path.join(sdk_dir, "PXREARobotSDK.h"),
+            os.path.join(inc_dest, "PXREARobotSDK.h"),
+        )
+        for fname in ("json.hpp", "json_fwd.hpp"):
+            src = os.path.join(sdk_dir, "nlohmann", fname)
+            if os.path.exists(src):
+                shutil.copy(src, os.path.join(nlohmann_dest, fname))
+
+    print(f"[xrobotoolkit_sdk] Bootstrap complete: {so_path}")
+
+
 class CMakeBuild(build_ext):
+
     def run(self):
         try:
             out = subprocess.check_output(["cmake", "--version"])
         except OSError:
-            raise RuntimeError(
-                "CMake must be installed to build the following extensions: "
-                + ", ".join(e.name for e in self.extensions)
-            )
+            raise RuntimeError("CMake must be installed to build the following extensions: " +
+                               ", ".join(e.name for e in self.extensions))
 
         if platform.system() == "Windows":
             cmake_version = LooseVersion(re.search(r"version\s*([\d.]+)", out.decode()).group(1))
@@ -35,12 +83,14 @@ class CMakeBuild(build_ext):
             self.build_extension(ext)
 
     def build_extension(self, ext):
+        # Bootstrap libPXREARobotSDK.so from source if not present
+        if platform.system() != "Windows":
+            _bootstrap_sdk_lib(ext.sourcedir)
+
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
-        # required for auto-detection of auxiliary "native" libs
         if not extdir.endswith(os.path.sep):
             extdir += os.path.sep
 
-        # Get pybind11 include paths
         cmake_args = [
             "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=" + extdir,
             "-DPYTHON_EXECUTABLE=" + sys.executable,
@@ -57,20 +107,25 @@ class CMakeBuild(build_ext):
             build_args += ["--", "/m"]
         else:
             cmake_args += ["-DCMAKE_BUILD_TYPE=" + cfg]
-            build_args += ["--", "-j2"]  # Adjust core count as needed
+            build_args += ["--", "-j2"]
 
         env = os.environ.copy()
-        env["CXXFLAGS"] = '{} -DVERSION_INFO=\\"{}\\"'.format(
-            env.get("CXXFLAGS", ""), self.distribution.get_version()
-        )
+        env["CXXFLAGS"] = '{} -DVERSION_INFO=\\"{}\\"'.format(env.get("CXXFLAGS", ""), self.distribution.get_version())
         if not os.path.exists(self.build_temp):
             os.makedirs(self.build_temp)
 
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=self.build_temp, env=env)
         subprocess.check_call(["cmake", "--build", "."] + build_args, cwd=self.build_temp)
 
+        # Copy libPXREARobotSDK.so next to the extension so $ORIGIN RPATH resolves at runtime
+        if platform.system() != "Windows":
+            is_aarch64 = platform.machine() == "aarch64"
+            lib_subdir = "lib/aarch64" if is_aarch64 else "lib"
+            sdk_so = os.path.join(ext.sourcedir, lib_subdir, "libPXREARobotSDK.so")
+            if os.path.exists(sdk_so):
+                shutil.copy(sdk_so, extdir)
 
-# New Clean Command
+
 class CleanCommand(Command):
     """Custom clean command to tidy up the project root."""
 
@@ -83,11 +138,9 @@ class CleanCommand(Command):
         pass
 
     def run(self):
-        # Remove build directory
         if os.path.exists("build"):
             print("Removing 'build/' directory")
             shutil.rmtree("build")
-        # Remove .egg-info directory
         for item in os.listdir("."):
             if item.endswith(".egg-info"):
                 print(f"Removing '{item}' directory")
@@ -96,13 +149,11 @@ class CleanCommand(Command):
             if item.endswith(".eggs"):
                 print(f"Removing '{item}' directory")
                 shutil.rmtree(item)
-        # Optionally, remove dist directory if you generate distributions
         if os.path.exists("dist"):
             print("Removing 'dist/' directory")
             shutil.rmtree("dist")
 
 
-# New Uninstall Command
 class UninstallCommand(Command):
     """Custom command to uninstall the package."""
 
@@ -121,9 +172,7 @@ class UninstallCommand(Command):
             subprocess.check_call([sys.executable, "-m", "pip", "uninstall", "-y", package_name])
             print(f"{package_name} uninstalled successfully.")
         except subprocess.CalledProcessError as e:
-            print(
-                f"Failed to uninstall {package_name}. It may not be installed or pip uninstall failed."
-            )
+            print(f"Failed to uninstall {package_name}. It may not be installed or pip uninstall failed.")
             print(f"Error: {e}")
         except FileNotFoundError:
             print("pip command not found. Please ensure pip is installed and in your PATH.")
@@ -135,14 +184,14 @@ setup(
     author="Zhigen Zhao",
     author_email="zhigen.zhao@bytedance.com",
     description="A Python binding for XRobotoolkit PC Service SDK using pybind11 and CMake",
-    long_description="",  # Optionally, load from a README.md file
+    long_description="",
     ext_modules=[CMakeExtension("xrobotoolkit_sdk")],
     cmdclass=dict(
         build_ext=CMakeBuild,
-        clean=CleanCommand,  # Add clean command
-        uninstall=UninstallCommand,  # Add uninstall command
+        clean=CleanCommand,
+        uninstall=UninstallCommand,
     ),
     zip_safe=False,
-    python_requires=">=3.10",  # Specify your Python version requirement
-    packages=find_packages(),  # If you have other Python packages in your project
+    python_requires=">=3.10",
+    packages=find_packages(),
 )
