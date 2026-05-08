@@ -17,6 +17,14 @@ pybind11_add_module(xrobotoolkit_sdk MODULE bindings/py_bindings.cpp)
 # Link xrobotoolkit_sdk module against pybind11
 target_link_libraries(xrobotoolkit_sdk PRIVATE pybind11::module)
 
+# Make the loader find libPXREARobotSDK.so bundled next to this extension.
+if (UNIX)
+  set_target_properties(xrobotoolkit_sdk PROPERTIES
+      INSTALL_RPATH "$ORIGIN"
+      BUILD_WITH_INSTALL_RPATH TRUE
+  )
+endif()
+
 # Add include directories and link libraries for PXREARobotSDK to xrobotoolkit_sdk target
 if(WIN32)
   target_include_directories(xrobotoolkit_sdk PUBLIC

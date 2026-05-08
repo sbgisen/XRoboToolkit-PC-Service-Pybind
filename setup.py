@@ -15,6 +15,45 @@ class CMakeExtension(Extension):
         Extension.__init__(self, name, sources=[])
         self.sourcedir = os.path.abspath(sourcedir)
 
+def _bootstrap_sdk_lib(source_dir: str) -> None:
+    """Build libPXREARobotSDK.so from the bundled submodule into lib/ if missing.
+
+    Lets `uv sync` / `pip install .` build this package without a separate
+    manual setup step.
+    """
+    so_path = os.path.join(source_dir, "lib", "libPXREARobotSDK.so")
+    if os.path.exists(so_path):
+        return
+
+    sdk_dir = os.path.join(
+        source_dir, "XRoboToolkit-PC-Service", "RoboticsService", "PXREARobotSDK"
+    )
+    if not os.path.exists(os.path.join(sdk_dir, "build.sh")):
+        raise RuntimeError(
+            "XRoboToolkit-PC-Service submodule is not initialized. "
+            "Run: git submodule update --init --recursive"
+        )
+
+    print("[xrobotoolkit_sdk] Building libPXREARobotSDK.so from submodule")
+    subprocess.check_call(["bash", "build.sh"], cwd=sdk_dir)
+
+    lib_dest = os.path.join(source_dir, "lib")
+    include_dest = os.path.join(source_dir, "include")
+    nlohmann_dest = os.path.join(include_dest, "nlohmann")
+    os.makedirs(lib_dest, exist_ok=True)
+    os.makedirs(nlohmann_dest, exist_ok=True)
+
+    shutil.copy(os.path.join(sdk_dir, "build", "libPXREARobotSDK.so"), so_path)
+    shutil.copy(
+        os.path.join(sdk_dir, "PXREARobotSDK.h"),
+        os.path.join(include_dest, "PXREARobotSDK.h"),
+    )
+    for filename in ("json.hpp", "json_fwd.hpp"):
+        src = os.path.join(sdk_dir, "nlohmann", filename)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(nlohmann_dest, filename))
+    print(f"[xrobotoolkit_sdk] Bootstrap complete: {so_path}")
+
 
 class CMakeBuild(build_ext):
     def run(self):
@@ -35,6 +74,8 @@ class CMakeBuild(build_ext):
             self.build_extension(ext)
 
     def build_extension(self, ext):
+        if platform.system() != "Windows":
+            _bootstrap_sdk_lib(ext.sourcedir)
         extdir = os.path.abspath(os.path.dirname(self.get_ext_fullpath(ext.name)))
         # required for auto-detection of auxiliary "native" libs
         if not extdir.endswith(os.path.sep):
@@ -68,6 +109,11 @@ class CMakeBuild(build_ext):
 
         subprocess.check_call(["cmake", ext.sourcedir] + cmake_args, cwd=self.build_temp, env=env)
         subprocess.check_call(["cmake", "--build", "."] + build_args, cwd=self.build_temp)
+
+        if platform.system() != "Windows":
+            so_path = os.path.join(ext.sourcedir, "lib", "libPXREARobotSDK.so")
+            if os.path.exists(so_path):
+                shutil.copy(so_path, extdir)
 
 
 # New Clean Command
